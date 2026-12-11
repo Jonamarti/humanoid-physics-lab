@@ -330,24 +330,72 @@ export async function runWbcStaticProbe(feedbackS=0,mode:WbcMode="standing"):Pro
         if(!contacts.length){stopReason="no foot-ground contact";break;}
         const task:LinearRow[]=[];
         const unit=(i:number)=>Array.from({length:n},(_,j)=>i===j?1:0);
+        // Sagittal two-link IK for the swing leg: segment angles phi are
+        // measured from straight-down, positive toward -X (the +Y hinge
+        // sense). The flat-foot ankle target keeps the sole level while
+        // the Cartesian foot task (below) corrects residual error. This
+        // replaces only the swing hip-pitch/knee/ankle posture targets;
+        // roll/yaw and every stance-side task are unchanged.
+        const swingActive=lifting&&liftAttempted&&(releasing||reference.phase==="lower");
+        const swingPrefix=(swing===0?"l":"r");
+        let swingHipTarget:number|null=null,swingKneeTarget=0,swingAnkleTarget=0;
+        if(swingActive){
+          const anchorOf=(g:ArticulatedGeometry,nm:string)=>g.hinges.find((_,k)=>hinges[k]!.name===nm)?.anchor;
+          const hipA=anchorOf(current,swingPrefix+"Hip"),kneeA=anchorOf(current,swingPrefix+"Knee");
+          // Link lengths from the audited initial geometry.
+          const hip0=anchorOf(geometry,swingPrefix+"Hip"),knee0=anchorOf(geometry,swingPrefix+"Knee"),ankle0=anchorOf(geometry,swingPrefix+"Ankle");
+          if(hipA&&kneeA&&hip0&&knee0&&ankle0){
+            const L1=Math.hypot(knee0[0]-hip0[0],knee0[2]-hip0[2]);
+            const L2=Math.hypot(ankle0[0]-knee0[0],ankle0[2]-knee0[2]);
+            const start=initialSoles[swing]!.p;
+            const off=swingRef.offsetM;
+            const ax=start[0]-.75*off-.065,az=start[2]+off+.017;
+            const dx=ax-hipA[0],dz=az-hipA[2];
+            const d=clamp(Math.hypot(dx,dz),.05,L1+L2-.005);
+            const alpha=Math.atan2(-dx,-dz);
+            const beta=Math.acos(clamp((L1*L1+d*d-L2*L2)/(2*L1*d),-1,1));
+            const phi1=alpha-beta;
+            const kx=hipA[0]-L1*Math.sin(phi1),kz=hipA[2]-L1*Math.cos(phi1);
+            const phi2=Math.atan2(-(ax-kx),-(az-kz));
+            const quat=rootQuat(),pitch=Math.atan2(2*(quat[1]!*quat[3]!+quat[0]!*quat[2]!),1-2*(quat[2]!*quat[2]!+quat[3]!*quat[3]!));
+            swingHipTarget=phi1-pitch;
+            swingKneeTarget=phi2-phi1;
+            swingAnkleTarget=-pitch-swingHipTarget-swingKneeTarget;
+          }
+        }
         for(const h of hinges){
           const adr=model.jnt_qposadr[h.id]!,rate=v[h.dof]!;
-          task.push({a:unit(h.dof),b:clamp(50*(initialQ[adr]!-q[adr]!)-10*rate,-80,80),weight:1});
+          let targetQ=initialQ[adr]!;
+          if(swingHipTarget!==null){
+            if(h.name===swingPrefix+"Hip")targetQ=swingHipTarget;
+            else if(h.name===swingPrefix+"Knee")targetQ=initialQ[adr]!+swingKneeTarget;
+            else if(h.name===swingPrefix+"Ankle")targetQ=initialQ[adr]!+swingAnkleTarget;
+          }
+          task.push({a:unit(h.dof),b:clamp(50*(targetQ-q[adr]!)-10*rate,-80,80),weight:1});
         }
         // Root orientation target is identity, expressed in root-local
         // angular coordinates. The quaternion's imaginary part provides
         // a shortest-arc small-angle error, with no root actuator.
+        // Weight 40 with angular-rate gain 40: measured on 2026-12-11,
+        // weight 8/Kd 10 left a growing ~1 Hz pitch oscillation in
+        // single support (peak 12 deg); weight alone did not damp it
+        // and Kd alone failed the return, the combination settles it.
         const quat=rootQuat(),sign=quat[0]!>=0?1:-1;
-        for(let i=0;i<3;i++)task.push({a:unit(3+i),b:clamp(-60*sign*quat[i+1]!-10*v[3+i]!,-40,40),weight:8});
+        for(let i=0;i<3;i++)task.push({a:unit(3+i),b:clamp(-60*sign*quat[i+1]!-40*v[3+i]!,-40,40),weight:40});
         for(let i=0;i<3;i++){
           const row=d.comJacobian[i]!;
           const convective=dot(row.map((a,j)=>(a-previousComJ[i]![j]!)/previousInterval),v);
           const targetPosition=i===1?referenceY:com0[i]!;
           const targetVelocity=i===1?reference.velocityMps:0;
           const feedforward=i===1?reference.accelerationMps2:0;
-          task.push({a:row,b:clamp(feedforward+30*(targetPosition-d.com[i]!)+10*(targetVelocity-dot(row,v)),-5,5)-convective,weight:25});
+          // Lateral COM task weight 250 (X/Z stay 25): at weight 25 the
+          // least-squares tradeoff against the 22 posture tasks left a
+          // measured 14 mm steady-state shortfall (COM 0.101 vs 0.115 m
+          // reference), which kept 35 N on the swing foot and failed the
+          // measured unload gate. No threshold was relaxed.
+          task.push({a:row,b:clamp(feedforward+30*(targetPosition-d.com[i]!)+10*(targetVelocity-dot(row,v)),-5,5)-convective,weight:i===1?250:25});
         }
-        if(lifting&&liftAttempted&&(releasing||reference.phase==="lower")){
+        if(swingActive){
           const now=currentSoles[swing]!,old=previousSoles[swing]!,body=feet[swing]!.body;
           const j=pointJacobian(current,body,now.p).linear,oldJ=pointJacobian(previous,body,old.p).linear;
           const start=initialSoles[swing]!.p;

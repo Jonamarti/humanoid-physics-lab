@@ -187,34 +187,30 @@ describe("Native full-body inverse dynamics integration",()=>{
     expect(f.maxGroundPenetrationM).toBeLessThan(.005);
   },300000);
   it.skipIf(!enabled)("rechecks mirrored bilateral transfers before attempting unilateral support",async()=>{
-    let bothQualified=true;
     for(const mode of ["shift-left","shift-right"] as const){
     const r=await runWbcStaticProbe(6,mode),f=r.feedback;
     expect(r.applied).toBe(true);
     expect(f).toBeDefined();
     if(!f)throw new Error("Initial static solve not accepted");
     recordFeedback(f,mode,6);
-    // Diagnostic: qualify only actual measured support >=75% body weight,
-    // near the reference and with small lateral speed for >=.25 s; qualify
-    // recenter independently for >=.25 s. A failure is not software success.
+    // Hard gate since 2026-12-11: actual measured support >=75% body
+    // weight, near the reference and with small lateral speed for
+    // >=.25 s, and recenter independently for >=.25 s, on both sides.
     const qualified=f.stopReason==="duration"&&f.longestQualifiedShiftS>=.25&&f.longestRecenterS>=.25;
-    bothQualified=bothQualified&&qualified;
     console.log("CLASSICAL_WBC_SHIFT_RESULT "+JSON.stringify({mode,qualified,
       maxSupportWeightRatio:f.maxSupportWeightRatio,maxSignedComShiftM:f.maxSignedComShiftM,
       longestQualifiedShiftS:f.longestQualifiedShiftS,longestRecenterS:f.longestRecenterS}));
-    }
-    if(!bothQualified){
-      console.log("CLASSICAL_WBC_LIFT_SKIPPED both bilateral transfers must qualify");
-      return;
+    expect(qualified).toBe(true);
     }
     for(const mode of ["lift-left","lift-right"] as const){
       const r=await runWbcStaticProbe(14,mode),f=r.feedback;
       expect(r.applied).toBe(true);
       if(!f)throw new Error("Initial static solve not accepted");
       recordFeedback(f,mode,14);
-      // Diagnostic only: do not confuse a successful software run with
-      // physical success. Require measured unload, all-volume clearance,
-      // real single support >=2s, touchdown and bilateral recovery.
+      // Hard gate since 2026-12-11: do not confuse a successful software
+      // run with physical success. Require measured unload, all-volume
+      // clearance, real single support >=2s, touchdown and bilateral
+      // recovery, on both mirrored sides.
       const qualified=f.stopReason==="duration"&&f.liftAttempted&&f.longestUnloadS>=.25&&
         f.longestUnilateralS>=2&&f.touchdownObserved&&f.longestRecenterS>=.25&&
         f.maxTiltDeg<5&&f.minPelvisM>.85&&f.maxSampledMaterialTravelM<.02&&f.maxGroundPenetrationM<.005;
@@ -222,6 +218,7 @@ describe("Native full-body inverse dynamics integration",()=>{
         liftAttempted:f.liftAttempted,longestUnloadS:f.longestUnloadS,longestUnilateralS:f.longestUnilateralS,
         maxSwingClearanceM:f.maxSwingClearanceM,touchdownObserved:f.touchdownObserved,
         longestRecenterS:f.longestRecenterS}));
+      expect(qualified).toBe(true);
     }
   },300000);
 });

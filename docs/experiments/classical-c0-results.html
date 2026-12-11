@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>HPL Classical C0 / WBC — resultados 2026-12-11 (PR #115)</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:2rem auto;max-width:980px;padding:0 1rem;color:#17202a;background:#f7f9fb}
+  h1{font-size:1.4rem} h2{font-size:1.1rem;margin-top:2rem}
+  table{border-collapse:collapse;width:100%;background:#fff;font-size:.92rem}
+  th,td{border:1px solid #c9d4de;padding:.4rem .55rem;text-align:left}
+  th{background:#e8eff5}
+  .ok{color:#137333;font-weight:600}.bad{color:#b3261e;font-weight:600}
+  code{background:#eef2f6;padding:.1rem .3rem;border-radius:3px}
+  .note{color:#455a64;font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>Classical C0 / WBC — verificación de resultados</h1>
+<p>Actualización <strong>2026-12-11</strong> sobre la rama remota
+<code>experiment/classical-c0-simbicon</code> (PR #115, borrador, sin fusionar;
+base: <code>main</code> 2f06812). Método: <code>HPL_REFERENCE=1 vitest run
+tests/manual/classicalWbc.test.ts</code> (feedback WBC a 100 Hz, solver nativo
+MuJoCo a 4000 Hz, modelo reducido de referencia, sin fuerzas de raíz ni contactos
+inventados). <strong>Ningún umbral se relajó.</strong></p>
+
+<h2>Puerta final (todo aceptado, 1400/1400 actualizaciones en lifts)</h2>
+<table>
+<tr><th>Modo</th><th>Duración</th><th>Parada</th><th>Tilt máx.</th><th>Pelvis mín.</th><th>Velocidad COM final</th><th>Resultado</th></tr>
+<tr><td>standing</td><td>60 s</td><td>duration</td><td>0,03°</td><td>0,949 m</td><td>0,0000 m/s</td><td class="ok">Puerta dura ✓ (6000/6000, deriva COM 0,8 mm)</td></tr>
+<tr><td>shift-left / shift-right</td><td>6 s</td><td>duration</td><td>0,90°</td><td>0,945 m</td><td>0,0005 m/s</td><td class="ok">✓ apoyo 94,8 % BW, desplazamiento 1,5 s, recentrado 0,5 s</td></tr>
+<tr><td>lift-left / lift-right</td><td>14 s</td><td>duration</td><td>2,13°</td><td>0,940 m</td><td>0,0012 m/s</td><td class="ok">✓ descarga 1,30 s, unilateral 2,50 s, holgura 42 mm, touchdown, recentrado 0,5 s</td></tr>
+</table>
+<p class="note">Viaje de material muestreado 2,9 mm (&lt; 20 mm), penetración 3,3 mm
+(&lt; 5 mm), par máximo 67 % del límite, fuerza externa y de raíz 0 en todo el ensayo.
+Los shifts y lifts ahora son <code>expect</code> duros en CI (antes solo diagnóstico).</p>
+
+<h2>Qué fallaba en 77ac4da (baseline medido)</h2>
+<table>
+<tr><th>Síntoma</th><th>Medida</th></tr>
+<tr><td>Lift abortado a los 6,50 s en ambos lados (<code>measured swing unload not qualified</code>, nunca lo intentó)</td><td>COM lateral estancado en 0,1010 m frente a referencia 0,115 m (error estacionario 14 mm); pie oscilante con 35 N (5,6 % BW) &gt; puerta del 5 %</td></tr>
+<tr><td>Tras descargar: holgura del pie oscilante plana en 6,3 mm</td><td>Task cartesiano vertical con palanca ~0,05 m/rad cerca de la singularidad de pierna recta (en X: ~0,29 m/rad, sí seguía la referencia)</td></tr>
+<tr><td>Oscilación de pitch en single-support</td><td>Pico 12° a ~1 Hz y creciente (roll solo 2,6°); tilt global hasta 15,5°</td></tr>
+</table>
+
+<h2>Cambios aplicados (uno por comparación)</h2>
+<table>
+<tr><th>#</th><th>Cambio</th><th>Efecto medido</th></tr>
+<tr><td>A</td><td>Peso del task lateral de COM: 25 → 250 (X/Z igual)</td><td>Error estacionario 14 mm → ~2–4 mm; descarga medida ≥ 0,25 s en ambos lados</td></tr>
+<tr><td>E</td><td>IK sagital de dos enlaces para cadera/rodilla/tobillo oscilantes (pie plano, pitch de pelvis compensado), sustituye solo la postura de esa pierna</td><td>Holgura 6,3 mm → 42 mm; touchdown observado</td></tr>
+<tr><td>G</td><td>Task de orientación de raíz: peso 8 → 40 y ganancia angular derivativa 10 → 40</td><td>Pitch en single-support 12° → 0,4°; tilt global 2,13°; unilateral 2,50 s continuo</td></tr>
+</table>
+
+<h2>Experimentos rechazados (registrados, no aplicados)</h2>
+<table>
+<tr><th>#</th><th>Intento</th><th>Resultado</th></tr>
+<tr><td>B</td><td>Peso cartesiano del pie oscilante ×10</td><td class="bad">Holgura 10,2 mm; rechazo del solver a los 13,6 s</td></tr>
+<tr><td>C</td><td>Quitar la postura de cadera/rodilla oscilante</td><td class="bad">3,9 mm — deriva en el espacio nulo, peor que el baseline</td></tr>
+<tr><td>D</td><td>Peso solo-Z del pie oscilante: 2500</td><td class="bad">10,8 mm; rechazo a los 13,7 s</td></tr>
+<tr><td>F</td><td>Solo peso de raíz 40 (Kd 10)</td><td class="bad">Pitch intacto (12°), unilateral 0,34 s</td></tr>
+<tr><td>G2</td><td>Solo Kd 40 de raíz (peso 8)</td><td class="bad">Single-support ✓ pero retorno rechazado a los 13,0 s</td></tr>
+</table>
+
+<h2>Verificación local 2026-12-11 (Windows, node v23.7.0)</h2>
+<p><code>typecheck</code> ✓ · <code>eslint src tests</code> ✓ (el lint de árbol
+completo en esta copia local barre worktrees anidados sin trackear en
+<code>work/</code> y <code>.claude/</code>; CI en checkout limpio es la referencia) ·
+Suite completa: <strong>747 passed, 23 skipped, 3 todo</strong> · <code>build</code> ✓</p>
+<p class="note">Alcance honesto: modelo reducido de referencia, no el Uke de 75 kg;
+estar de pie 60 s y la elevación unilateral especular ya califican en esta rama.
+Caminar/dar pasos sigue abierto en el epic #114. Detalle y trazabilidad en
+<code>docs/experiments/classical-c0.md</code>.</p>
+</body>
+</html>
